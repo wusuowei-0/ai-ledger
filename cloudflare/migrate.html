@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#10b981" />
+  <title>数据搬家工具 · AI 记账</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: #f9fafb; color: #111827; min-height: 100vh;
+      display: flex; justify-content: center; padding: 24px 16px 48px;
+    }
+    .wrap { width: 100%; max-width: 420px; }
+    .card {
+      background: #fff; border-radius: 16px; padding: 20px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.08); margin-bottom: 16px;
+    }
+    h1 { font-size: 20px; display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+    .logo {
+      width: 36px; height: 36px; border-radius: 10px; background: #10b981;
+      color: #fff; display: inline-flex; align-items: center; justify-content: center;
+      font-size: 20px; font-weight: 700;
+    }
+    .sub { color: #6b7280; font-size: 13px; line-height: 1.6; margin-bottom: 14px; }
+    .stats { display: flex; gap: 10px; margin: 12px 0; }
+    .stat {
+      flex: 1; background: #ecfdf5; border-radius: 12px; padding: 12px; text-align: center;
+    }
+    .stat b { display: block; font-size: 22px; color: #059669; }
+    .stat span { font-size: 12px; color: #065f46; }
+    label { display: block; font-size: 13px; color: #374151; margin: 12px 0 6px; }
+    input {
+      width: 100%; padding: 12px 14px; border: 1px solid #d1d5db; border-radius: 10px;
+      font-size: 16px; outline: none; background: #fff;
+    }
+    input:focus { border-color: #10b981; box-shadow: 0 0 0 3px rgba(16,185,129,.15); }
+    .btn {
+      width: 100%; padding: 14px; border: none; border-radius: 12px;
+      font-size: 16px; font-weight: 600; cursor: pointer; margin-top: 14px;
+    }
+    .btn-primary { background: #10b981; color: #fff; }
+    .btn-primary:disabled { background: #9ca3af; cursor: not-allowed; }
+    .btn-ghost { background: #fff; color: #059669; border: 1px solid #10b981; margin-top: 10px; }
+    .msg { margin-top: 12px; padding: 12px; border-radius: 10px; font-size: 14px; line-height: 1.6; display: none; }
+    .msg.err { background: #fef2f2; color: #b91c1c; display: block; }
+    .msg.ok { background: #ecfdf5; color: #065f46; display: block; }
+    .step { display: flex; gap: 10px; font-size: 13px; color: #6b7280; margin-top: 10px; line-height: 1.5; }
+    .dot { width: 20px; height: 20px; flex: none; border-radius: 50%; background: #10b981; color: #fff; font-size: 12px; display: flex; align-items: center; justify-content: center; margin-top: 1px; }
+    .preview { margin-top: 12px; font-size: 12px; color: #6b7280; background: #f9fafb; border-radius: 10px; padding: 10px 12px; line-height: 1.8; max-height: 130px; overflow: auto; }
+    .bar { height: 8px; background: #e5e7eb; border-radius: 4px; overflow: hidden; margin-top: 14px; display: none; }
+    .bar i { display: block; height: 100%; width: 0; background: #10b981; border-radius: 4px; transition: width .3s; }
+    .done-box { text-align: center; padding: 10px 0; }
+    .done-box .big { font-size: 44px; margin-bottom: 8px; }
+    .newlink {
+      display: block; text-align: center; background: #10b981; color: #fff;
+      padding: 14px; border-radius: 12px; text-decoration: none; font-weight: 600; margin-top: 16px; font-size: 16px;
+    }
+    .tips { font-size: 12px; color: #9ca3af; margin-top: 14px; line-height: 1.7; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+<div class="wrap">
+  <!-- 第一步：读取旧数据 -->
+  <div class="card" id="stepScan">
+    <h1><span class="logo">¥</span>数据搬家工具</h1>
+    <p class="sub">把这台设备上「AI 记账」旧版的账单，一次性搬到新网址（ai-ledger-end.pages.dev）的云端账号里。<b>只读取、不删除</b>，搬家失败也不会丢数据。</p>
+    <div id="scanStatus" style="color:#6b7280;font-size:14px;">正在扫描本地数据……</div>
+    <div class="stats hidden" id="stats">
+      <div class="stat"><b id="nBills">0</b><span>条账单</span></div>
+      <div class="stat"><b id="nAmount">¥0</b><span>账单金额合计</span></div>
+    </div>
+    <div class="preview hidden" id="preview"></div>
+    <div id="scanTip" class="tips"></div>
+  </div>
+
+  <!-- 第二步：账号 + 搬家 -->
+  <div class="card hidden" id="stepMigrate">
+    <h1 style="font-size:17px;">登录新网址账号</h1>
+    <p class="sub">用新网址的账号登录（没有就点「注册并搬家」），然后把上面的旧账单全部推送进云端。</p>
+    <label>用户名</label>
+    <input id="username" placeholder="2-20 位，字母/数字/中文" autocomplete="username" />
+    <label>密码</label>
+    <input id="password" type="password" placeholder="至少 6 位" autocomplete="current-password" />
+    <button class="btn btn-primary" id="btnLogin">登录并搬家</button>
+    <button class="btn btn-ghost" id="btnRegister">没有账号？注册并搬家</button>
+    <div class="bar" id="bar"><i id="barFill"></i></div>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <!-- 第三步：完成 -->
+  <div class="card hidden" id="stepDone">
+    <div class="done-box">
+      <div class="big">🎉</div>
+      <h1 style="justify-content:center;font-size:18px;">搬家完成！</h1>
+      <p class="sub" id="doneInfo"></p>
+      <a class="newlink" href="https://ai-ledger-end.pages.dev" target="_blank" rel="noopener">打开新网址，用同一账号登录</a>
+      <div class="tips">
+        1. 新网址登录后，账单会自动从云端同步下来，旧数据一条不少。<br>
+        2. 建议在新网址里「添加到主屏幕」，替换掉旧的 App 图标。<br>
+        3. 月度预算需要在新网址「我的」里重新设置一次（预算不参与云同步）。
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var API = 'https://ai-ledger-end.pages.dev';
+  var DB_NAME = 'ai-ledger-db';
+  var bills = [];
+  var budget = null;
+  var busy = false;
+
+  function $(id) { return document.getElementById(id); }
+  function show(el) { el.classList.remove('hidden'); }
+  function hide(el) { el.classList.add('hidden'); }
+  function setMsg(text, ok) {
+    var m = $('msg');
+    m.className = 'msg ' + (ok ? 'ok' : 'err');
+    m.innerHTML = text;
+  }
+
+  function fmt(n) {
+    var v = Math.round(n * 100) / 100;
+    return '¥' + v.toLocaleString('zh-CN');
+  }
+
+  // ---------- 第一步：读旧 IndexedDB ----------
+  function openDB() {
+    return new Promise(function (resolve, reject) {
+      // 不指定版本号：直接打开已存在的库，避免触发升级
+      var req = indexedDB.open(DB_NAME);
+      req.onsuccess = function () { resolve(req.result); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+
+  function getAll(db, store) {
+    return new Promise(function (resolve) {
+      if (!db.objectStoreNames.contains(store)) return resolve([]);
+      var tx = db.transaction(store, 'readonly');
+      var r = tx.objectStore(store).getAll();
+      r.onsuccess = function () { resolve(r.result || []); };
+      r.onerror = function () { resolve([]); };
+    });
+  }
+
+  openDB().then(function (db) {
+    var jobs = [getAll(db, 'bills'), getAll(db, 'settings')];
+    return Promise.all(jobs).then(function (res) {
+      db.close();
+      return res;
+    });
+  }).then(function (res) {
+    var raw = res[0] || [];
+    var settings = res[1] || [];
+    // 过滤出有效账单
+    bills = raw.filter(function (b) {
+      return b && b.id && (b.type === 'expense' || b.type === 'income') && !isNaN(Number(b.amount));
+    });
+    for (var i = 0; i < settings.length; i++) {
+      if (settings[i] && settings[i].key === 'settings' && settings[i].monthly_budget) budget = settings[i].monthly_budget;
+    }
+    renderScan();
+  }).catch(function (e) {
+    $('scanStatus').textContent = '读取本地数据失败：' + (e && e.message ? e.message : e);
+  });
+
+  function renderScan() {
+    $('scanStatus').classList.add('hidden');
+    if (bills.length === 0) {
+      $('scanStatus').classList.remove('hidden');
+      $('scanStatus').innerHTML = '这台设备上没有找到旧账单。<br>可能原因：你平时记账用的是<b>另一个浏览器</b>，或从<b>桌面 App 图标</b>进入（数据存在图标对应的独立空间里）。<br>请换到之前记账用的那个入口，打开 <b>https://ab70aa59a7124a2aab2cae0b16601a17.gz1.agentos-app.net/migrate.html</b> 再试。';
+      return;
+    }
+    show($('stats'));
+    $('nBills').textContent = bills.length;
+    var total = 0;
+    bills.forEach(function (b) { total += Number(b.amount) * (b.type === 'expense' ? 1 : 0); });
+    $('nAmount').textContent = fmt(total);
+    var sorted = bills.slice().sort(function (a, b) { return (a.bill_date || '') < (b.bill_date || '') ? 1 : -1; });
+    var lines = sorted.slice(0, 5).map(function (b) {
+      return (b.bill_date || '') + '　' + (b.type === 'income' ? '+' : '-') + fmt(Number(b.amount)) + '　' + (b.category || '') + (b.note ? '（' + b.note + '）' : '');
+    });
+    if (sorted.length > 5) lines.push('…… 共 ' + sorted.length + ' 条');
+    $('preview').innerHTML = lines.join('<br>');
+    show($('preview'));
+    if (budget) $('scanTip').innerHTML = '检测到月度预算：' + fmt(Number(budget)) + '（预算需在新网址重新设置）';
+    show($('stepMigrate'));
+    window.scrollTo(0, document.body.scrollHeight);
+  }
+
+  // ---------- 第二步：登录 / 注册 + 推送 ----------
+  function api(path, opts) {
+    return fetch(API + path, opts).then(function (res) {
+      return res.json().catch(function () { return {}; }).then(function (data) {
+        if (!res.ok) throw new Error(data && data.error ? data.error : '请求失败 (' + res.status + ')');
+        return data;
+      });
+    });
+  }
+
+  function auth(mode) {
+    if (busy) return;
+    var name = $('username').value.trim();
+    var pwd = $('password').value;
+    if (!name || !pwd) { setMsg('请输入用户名和密码'); return; }
+    busy = true;
+    $('btnLogin').disabled = true;
+    $('btnRegister').disabled = true;
+    setMsg('正在' + (mode === 'register' ? '注册' : '登录') + '……', true);
+
+    api('/api/auth/' + mode, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ username: name, password: pwd })
+    }).then(function (data) {
+      setMsg('登录成功，开始搬家（共 ' + bills.length + ' 条）……', true);
+      show($('bar'));
+      return pushAll(data.token);
+    }).then(function (saved) {
+      hide($('stepMigrate'));
+      $('doneInfo').innerHTML = '已把 <b>' + saved + '</b> 条旧账单推进云端账号。';
+      show($('stepDone'));
+    }).catch(function (e) {
+      setMsg('出错了：' + (e && e.message ? e.message : e) + '<br>数据没有受影响，请检查网络后重试。');
+    }).then(function () {
+      busy = false;
+      $('btnLogin').disabled = false;
+      $('btnRegister').disabled = false;
+    });
+  }
+
+  function pushAll(token) {
+    var headers = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token };
+    var CHUNK = 500;
+    var chunks = [];
+    for (var i = 0; i < bills.length; i += CHUNK) chunks.push(bills.slice(i, i + CHUNK));
+    var saved = 0;
+    var seq = Promise.resolve();
+    chunks.forEach(function (c, idx) {
+      seq = seq.then(function () {
+        return api('/api/sync/push', {
+          method: 'POST',
+          headers: headers,
+          body: JSON.stringify({ bills: c })
+        }).then(function (r) {
+          saved += (r && r.saved) || 0;
+          $('barFill').style.width = Math.round(((idx + 1) / chunks.length) * 100) + '%';
+          setMsg('已推送 ' + saved + ' / ' + bills.length + ' 条……', true);
+        });
+      });
+    });
+    return seq.then(function () { return saved; });
+  }
+
+  $('btnLogin').addEventListener('click', function () { auth('login'); });
+  $('btnRegister').addEventListener('click', function () { auth('register'); });
+})();
+</script>
+</body>
+</html>

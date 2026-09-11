@@ -1,0 +1,23 @@
+node_modules
+dist
+.env
+data
+*.log
+.DS_Store
+server/*.js
+server/*.d.ts
+*.tsbuildinfo
+tsconfig*.tsbuildinfo
+vite.config.js
+vite.config.d.ts
+
+# 旧版本遗留（已废弃文件，不进仓库）
+old_bundle.js
+old_index.html
+old_sw.js
+scf-bundle.zip
+vite.config.ts.timestamp-*.mjs
+
+# 本地环境变量
+.env.*
+!.env.example

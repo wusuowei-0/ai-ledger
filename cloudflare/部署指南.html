@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>记账 AI · Cloudflare 部署指南（免实名）</title>
+  <style>
+    body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 760px; margin: 0 auto; padding: 24px; color: #1f2937; line-height: 1.7; }
+    h1 { color: #f6821f; }
+    h2 { margin-top: 32px; padding-bottom: 6px; border-bottom: 2px solid #fde6d3; color: #9a4a06; }
+    code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; font-size: 13px; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+    .tip { background: #ecfdf5; border-left: 4px solid #10b981; padding: 10px 14px; border-radius: 6px; margin: 14px 0; }
+    .warn { background: #fffbeb; border-left: 4px solid #f59e0b; padding: 10px 14px; border-radius: 6px; margin: 14px 0; }
+    ol li, ul li { margin: 6px 0; }
+    .step { counter-increment: step; }
+    .step::before { content: "步骤 " counter(step) "："; font-weight: 700; color: #f6821f; }
+    ol.steps { list-style: none; padding-left: 0; counter-reset: step; }
+  </style>
+</head>
+<body>
+  <h1>📒 记账 AI · 部署到 Cloudflare（免实名）</h1>
+  <p>本指南把「AI 记账 / AI 消费助手」的后端部署到 <strong>Cloudflare Workers</strong>，实现<strong>电脑关机后手机也能用 AI</strong>。
+  账单数据始终存在你手机本地（IndexedDB），Worker <strong>不存储任何账单</strong>。<br/>
+  <strong>关键优势：Cloudflare 是海外服务，<span style="color:#059669">不需要实名认证</span>，只要一个免费邮箱 / GitHub 账号。</strong></p>
+
+  <div class="tip">前提：你已有一个<strong>火山引擎方舟（Ark）</strong>的 API Key，且控制台已开通模型（如 <code>doubao-seed-2-1-pro-260628</code>）。</div>
+
+  <h2>一、准备（本机已有文件）</h2>
+  <p><code>ai-ledger/cloudflare/</code> 目录已包含：</p>
+  <ul>
+    <li><code>worker.mjs</code> —— AI 代理核心代码（处理 <code>/api/check-login</code>、<code>/api/ledger/ai/parse</code>、<code>/api/ledger/ai/chat</code>）</li>
+    <li><code>wrangler.toml</code> —— 部署配置</li>
+  </ul>
+
+  <h2>二、注册并安装工具</h2>
+  <ol class="steps">
+    <li class="step">注册 <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noreferrer">Cloudflare</a>（免费，仅需邮箱，<strong>无需实名</strong>）。</li>
+    <li class="step">本机安装部署工具 Wrangler（用本项目的 Node 即可）：
+      <pre>npm install -g wrangler
+wrangler login</pre>
+      浏览器会弹出授权，登录你的 Cloudflare 账号即可。</li>
+  </ol>
+
+  <h2>三、填入你的 Ark Key（敏感信息用 secret）</h2>
+  <ol class="steps">
+    <li class="step">在 <code>cloudflare/</code> 目录下执行（交互式粘贴 Key，不会写入文件）：
+      <pre>wrangler secret put ARK_API_KEY</pre>
+      按提示粘贴你的方舟 Key（<code>ark-...</code>）。</li>
+    <li class="step">非敏感变量（模型名、地址）已写在 <code>wrangler.toml</code> 里，一般不用改。</li>
+  </ol>
+
+  <h2>四、部署 Worker</h2>
+  <ol class="steps">
+    <li class="step">在 <code>cloudflare/</code> 目录执行：
+      <pre>wrangler deploy</pre>
+      首次会提示给 Worker 起子域，确认即可。</li>
+    <li class="step">部署成功后控制台会输出地址，形如：
+      <pre>https://ai-ledger-proxy.&lt;你的子域&gt;.workers.dev</pre>
+      记下这个地址（不要带 <code>/api</code>）。</li>
+  </ol>
+
+  <h2>五、在手机 App 里填写</h2>
+  <ol class="steps">
+    <li class="step">手机打开记账 App → 「我的」页面 → 找到「<strong>AI 后端地址</strong>」输入框。</li>
+    <li class="step">粘贴上面的 Worker 地址，点「保存」。</li>
+    <li class="step">同页「AI 服务状态」应显示「✅ 已就绪（火山方舟 Ark）」。此时关掉电脑，AI 记账 / AI 助手依旧可用。</li>
+  </ol>
+
+  <h2>六、（可选）让 App 本身也能离线打开</h2>
+  <p>要做到「电脑关机后 App 界面也能打开」，还需把<strong>前端</strong>部署到一个 HTTPS 地址，再用手机「添加到主屏幕」安装。两个免实名方案：</p>
+  <ul>
+    <li><strong>Cloudflare Pages</strong>（推荐，与 Worker 同账号）：把 <code>ai-ledger/dist/</code> 目录拖到 <a href="https://dash.cloudflare.com/pages" target="_blank" rel="noreferrer">Cloudflare Pages</a>，或执行 <code>wrangler pages deploy dist</code>。获得 <code>https://xxx.pages.dev</code>。</li>
+    <li><strong>Vercel / Netlify</strong>：导入仓库部署 <code>dist/</code>，同样免费免实名（国内偶尔慢）。</li>
+  </ul>
+  <div class="tip">安装方式：手机浏览器打开 HTTPS 地址 → iOS 点「分享 → 添加到主屏幕」；Android 点「菜单 → 安装应用」。安装后即使电脑关机，App 仍从手机缓存打开，账单在本地，AI 走 Cloudflare Worker。</div>
+
+  <h2>常见问题</h2>
+  <ul>
+    <li><strong>AI 状态未启用</strong>：确认已执行 <code>wrangler secret put ARK_API_KEY</code> 并部署成功。</li>
+    <li><strong>聊天一直转圈 / 报错</strong>：Workers 默认 30 秒超时，正常 2~3 秒返回；若模型未开通会报 404，去方舟控制台确认模型已开通。</li>
+    <li><strong>图片识别报错</strong>：确认 <code>ARK_MODEL</code> 支持视觉（或在 wrangler.toml 改成视觉模型）。</li>
+    <li><strong>账单没同步到云</strong>：设计如此——账单只存手机本地，不上云，关电脑也不丢。</li>
+  </ul>
+
+  <p style="margin-top:32px; color:#9ca3af; font-size:12px;">本 Worker 仅转发 AI 请求，不写入任何数据库。Cloudflare 免费额度：每天 10 万次请求，个人记账完全够用。</p>
+</body>
+</html>

@@ -1,0 +1,6 @@
+#!/bin/bash
+# 腾讯云 Web 函数启动脚本（兜底）：当控制台未显式配置「启动命令」时，
+# 运行时会执行此文件。显式配置 `node index.js` 时此文件可忽略。
+export PORT=${PORT:-9000}
+cd /var/user
+exec node index.js

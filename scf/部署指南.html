@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>记账 App · 全功能部署指南（实名版）</title>
+  <style>
+    body { font-family: -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; max-width: 780px; margin: 0 auto; padding: 24px; color: #1f2937; line-height: 1.7; }
+    h1 { color: #059669; }
+    h2 { margin-top: 32px; padding-bottom: 6px; border-bottom: 2px solid #d1fae5; color: #065f46; }
+    code { background: #f3f4f6; padding: 2px 6px; border-radius: 4px; font-size: 13px; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 14px 16px; border-radius: 8px; overflow-x: auto; font-size: 13px; }
+    .tip { background: #ecfdf5; border-left: 4px solid #10b981; padding: 10px 14px; border-radius: 6px; margin: 14px 0; }
+    .warn { background: #fffbeb; border-left: 4px solid #f59e0b; padding: 10px 14px; border-radius: 6px; margin: 14px 0; }
+    ol li, ul li { margin: 6px 0; }
+    .step { counter-increment: step; }
+    .step::before { content: "步骤 " counter(step) "："; font-weight: 700; color: #059669; }
+    ol.steps { list-style: none; padding-left: 0; counter-reset: step; }
+    .kbd { background:#fff; border:1px solid #d1d5db; border-bottom-width:2px; border-radius:4px; padding:1px 6px; font-size:12px; }
+  </style>
+</head>
+<body>
+  <h1>📒 记账 App · 全功能部署指南（实名版）</h1>
+  <p>本指南帮你实现<strong>「关掉电脑，手机照样全功能可用」</strong>：APP 界面能离线打开、AI 记账 / AI 消费助手也能用。</p>
+
+  <div class="tip">
+    <strong>好消息：前端我已经帮你部署好了</strong>，地址（HTTPS）：<br />
+    <code>https://ab70aa59a7124a2aab2cae0b16601a17.gz1.agentos-app.net</code><br />
+    你手机用这个地址打开即可，<strong>无需自己部署前端</strong>。本指南你只需做一件事：把 AI 代理部署到腾讯云函数（实名一次）。
+  </div>
+
+  <div class="tip">前提：你已有一个<strong>火山引擎方舟（Ark）</strong>的 API Key，且控制台已开通模型（如 <code>doubao-seed-2-1-pro-260628</code>）。</div>
+
+  <h2>一、准备代码包（已为你打包）</h2>
+  <ol class="steps">
+    <li class="step">本机已生成 <code>ai-ledger/scf-bundle.zip</code>（包含 <code>index.js</code> / <code>package.json</code> / <code>.env.example</code>）。直接用它上传即可。</li>
+    <li class="step">没有依赖，不用装 <code>node_modules</code>。</li>
+  </ol>
+
+  <h2>二、腾讯云实名 + 创建 Web 函数</h2>
+  <ol class="steps">
+    <li class="step">注册并登录 <a href="https://cloud.tencent.com/" target="_blank" rel="noreferrer">腾讯云</a>，按提示完成<strong>实名认证</strong>（国内云强制要求）。</li>
+    <li class="step">打开 <a href="https://console.cloud.tencent.com/scf" target="_blank" rel="noreferrer">云函数控制台</a> → 新建函数 →「从头开始」。</li>
+    <li class="step">函数类型选「<strong>Web 函数</strong>」（重要！Web 函数才支持 AI 聊天流式返回）。</li>
+    <li class="step">运行环境选 <strong>Node.js 18</strong> 或 <strong>Node.js 20</strong>。</li>
+    <li class="step">上传代码：选「本地上传 zip」，选 <code>scf-bundle.zip</code>；或在线编辑把 <code>index.js</code> 内容粘贴进去。</li>
+    <li class="step">「执行方法」填 <code>index.main_handler</code>。</li>
+  </ol>
+
+  <h2>三、配置环境变量（放你的 Ark Key）</h2>
+  <ol class="steps">
+    <li class="step">函数「函数配置 → 环境变量」新增三项：
+      <pre>ARK_API_KEY=ark-你的方舟Key
+ARK_BASE_URL=https://ark.cn-beijing.volces.com/api/v3
+ARK_MODEL=doubao-seed-2-1-pro-260628</pre>
+    </li>
+    <li class="step">保存并<strong>重新部署 / 重启</strong>函数使环境变量生效。</li>
+  </ol>
+
+  <div class="warn">⚠️ Key 只存在云函数环境变量里，<strong>永不到达前端</strong>。若担心 URL 被滥用，可在 API 网关开启「密钥/鉴权」（进阶可选）。</div>
+
+  <h2>四、拿到云函数地址</h2>
+  <ol class="steps">
+    <li class="step">部署成功后，在「触发管理 / 访问路径」看到地址，形如：
+      <pre>https://xxxxxxxx-xxxxxxxxx.apigw.tencentcs.com/release</pre>
+    </li>
+    <li class="step">记下它（到 <code>/release</code> 或根路径为止，<strong>不带</strong> <code>/api</code>）。</li>
+  </ol>
+
+  <h2>五、手机上完成最后两步</h2>
+  <ol class="steps">
+    <li class="step"><strong>打开 App</strong>：手机浏览器访问
+      <code>https://ab70aa59a7124a2aab2cae0b16601a17.gz1.agentos-app.net</code>。
+      iOS 点「分享 → 添加到主屏幕」；Android 点「菜单 → 安装应用」。装好后从桌面图标打开，<strong>无浏览器上下栏、且关电脑也能开</strong>。</li>
+    <li class="step"><strong>填 AI 地址</strong>：App 内「我的」→「<strong>AI 后端地址</strong>」输入框 → 粘贴第四步的云函数地址 → 保存。
+      同页「AI 服务状态」显示「✅ 已就绪（火山方舟 Ark）」即成功。</li>
+  </ol>
+
+  <div class="tip">🎉 完成！此后：电脑关机不影响手机——账单查看/增删改/统计全在手机本地；AI 记账 / AI 助手走腾讯云函数（24 小时在线）。</div>
+
+  <h2>常见问题</h2>
+  <ul>
+    <li><strong>AI 状态未启用</strong>：检查环境变量名 <code>ARK_API_KEY</code> 拼写，且已重新部署。</li>
+    <li><strong>聊天一直转圈</strong>：必须选「Web 函数」，普通事件函数无法流式返回。</li>
+    <li><strong>图片识别报错</strong>：确认 <code>ARK_MODEL</code> 是控制台已开通的模型，支持视觉。</li>
+    <li><strong>账单没同步到云端</strong>：设计如此——账单只存手机本地，不上云，关电脑不丢。</li>
+    <li><strong>前端地址打不开</strong>：前端由开发者托管在云端（HTTPS），如失效以对话中最新地址为准，或自行将 <code>ai-ledger/dist/</code> 部署到任意静态托管。</li>
+  </ul>
+
+  <p style="margin-top:32px; color:#9ca3af; font-size:12px;">AI 代理仅转发请求、不存任何数据。云函数每月 100 万次调用免费，个人记账完全够用。</p>
+</body>
+</html>

@@ -1,0 +1,7 @@
+{
+  "name": "ai-ledger-scf",
+  "version": "1.0.0",
+  "description": "记账 AI 代理 —— 腾讯云函数（SCF）Web 函数。只代理 Ark AI 调用，不存储用户账单。",
+  "main": "index.js",
+  "dependencies": {}
+}
