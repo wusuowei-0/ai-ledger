@@ -10,4 +10,7 @@ compatibility_date = "2024-09-23"
 [[d1_databases]]
 binding = "DB"
 database_name = "ai-ledger-db"
+# 注：database_id 是资源标识符（不是密钥，无法据此登录或读取数据），
+#     但部署时 D1 绑定必须用到它，所以保留在配置里。
+#     真正的敏感项 ARK_API_KEY 用 `wrangler secret put ARK_API_KEY` 注入，不进仓库。
 database_id = "544b8bd5-609b-4917-bcbc-06b1f995ae73"

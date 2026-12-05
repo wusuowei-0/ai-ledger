@@ -1,5 +1,6 @@
 // Service Worker：缓存应用壳，实现离线打开与"添加到主屏幕"
-const CACHE = 'ai-ledger-v1';
+// 每次发新版必须把版本号 +1（v1、v2、v3…），否则老用户的旧缓存永远不会被清掉
+const CACHE = 'ai-ledger-v8';
 const APP_SHELL = ['/', '/index.html', '/manifest.json', '/icon.svg'];
 
 self.addEventListener('install', (event) => {
