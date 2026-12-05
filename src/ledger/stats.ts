@@ -34,13 +34,26 @@ export interface SummaryData {
   recentBills: LocalBill[];
 }
 
+/** 单一流向（支出或收入）的分析数据 */
+export interface FlowStats {
+  total: number;
+  count: number;
+  byCategory: Array<{ category: string; total: number; count: number }>;
+  dailyTrend: Array<{ day: string; total: number }>;
+  monthlyTrend: Array<{ month: string; total: number }>;
+}
+
 export interface StatsData {
   month: string;
+  /** 支出分析（兼容旧字段） */
   monthTotal: number;
   monthIncome: number;
   byCategory: Array<{ category: string; total: number; count: number }>;
   dailyTrend: Array<{ day: string; total: number }>;
   monthlyTrend: Array<{ month: string; total: number }>;
+  /** 收支两套完整分析，结构完全一致 */
+  expense: FlowStats;
+  income: FlowStats;
 }
 
 // 仅统计支出（income 不计入消费与预算）
@@ -78,43 +91,57 @@ export function computeSummary(bills: LocalBill[], budget: number | null): Summa
 }
 
 export function computeStats(bills: LocalBill[], month: string): StatsData {
-  const { start, end } = monthRange(month);
-  const monthBills = expenseOf(bills, start, end);
-  const monthTotal = monthBills.reduce((s, b) => s + b.amount, 0);
-  const monthIncome = incomeOf(bills, start, end).reduce((s, b) => s + b.amount, 0);
+  const flow = (type: 'expense' | 'income'): FlowStats => {
+    const { start, end } = monthRange(month);
+    const list = type === 'income' ? incomeOf(bills, start, end) : expenseOf(bills, start, end);
 
-  const catMap = new Map<string, { total: number; count: number }>();
-  for (const b of monthBills) {
-    const cur = catMap.get(b.category) || { total: 0, count: 0 };
-    cur.total += b.amount;
-    cur.count += 1;
-    catMap.set(b.category, cur);
-  }
-  const byCategory = [...catMap.entries()]
-    .map(([category, { total, count }]) => ({ category, total, count }))
-    .sort((a, b) => b.total - a.total);
+    const catMap = new Map<string, { total: number; count: number }>();
+    for (const b of list) {
+      const cur = catMap.get(b.category) || { total: 0, count: 0 };
+      cur.total += b.amount;
+      cur.count += 1;
+      catMap.set(b.category, cur);
+    }
+    const byCategory = [...catMap.entries()]
+      .map(([category, { total, count }]) => ({ category, total, count }))
+      .sort((a, b) => b.total - a.total);
 
-  const [y, m] = month.split('-').map(Number);
-  const days = new Date(y, m, 0).getDate();
-  const dayTotals = new Array(days).fill(0);
-  for (const b of monthBills) {
-    const d = Number(b.bill_date.slice(8, 10));
-    if (d >= 1 && d <= days) dayTotals[d - 1] += b.amount;
-  }
-  const dailyTrend = dayTotals.map((total, i) => ({
-    day: `${month}-${String(i + 1).padStart(2, '0')}`,
-    total,
-  }));
+    const [y, m] = month.split('-').map(Number);
+    const days = new Date(y, m, 0).getDate();
+    const dayTotals = new Array(days).fill(0);
+    for (const b of list) {
+      const d = Number(b.bill_date.slice(8, 10));
+      if (d >= 1 && d <= days) dayTotals[d - 1] += b.amount;
+    }
+    const dailyTrend = dayTotals.map((total, i) => ({
+      day: `${month}-${String(i + 1).padStart(2, '0')}`,
+      total,
+    }));
 
-  const monthlyTrend: Array<{ month: string; total: number }> = [];
-  for (let i = 5; i >= 0; i--) {
-    const mm = shiftMonth(month, -i);
-    const r = monthRange(mm);
-    const t = expenseOf(bills, r.start, r.end).reduce((s, b) => s + b.amount, 0);
-    monthlyTrend.push({ month: mm, total: t });
-  }
+    const monthlyTrend: Array<{ month: string; total: number }> = [];
+    for (let i = 5; i >= 0; i--) {
+      const mm = shiftMonth(month, -i);
+      const r = monthRange(mm);
+      const src = type === 'income' ? incomeOf(bills, r.start, r.end) : expenseOf(bills, r.start, r.end);
+      monthlyTrend.push({ month: mm, total: src.reduce((s, b) => s + b.amount, 0) });
+    }
 
-  return { month, monthTotal, monthIncome, byCategory, dailyTrend, monthlyTrend };
+    return { total: list.reduce((s, b) => s + b.amount, 0), count: list.length, byCategory, dailyTrend, monthlyTrend };
+  };
+
+  const expense = flow('expense');
+  const income = flow('income');
+
+  return {
+    month,
+    monthTotal: expense.total,
+    monthIncome: income.total,
+    byCategory: expense.byCategory,
+    dailyTrend: expense.dailyTrend,
+    monthlyTrend: expense.monthlyTrend,
+    expense,
+    income,
+  };
 }
 
 // 给 AI 消费的账单数据上下文（基于本地账单，不再依赖后端数据库）

@@ -26,6 +26,25 @@ export function HomePage() {
 
   const summary = useMemo(() => computeSummary(bills, budget), [bills, budget]);
 
+  // 账单列表的收支筛选：默认看支出，可切到收入
+  const [listFlow, setListFlow] = useState<'expense' | 'income'>('expense');
+  const listBills = useMemo(() => {
+    const arr = bills.filter(b => (listFlow === 'income' ? b.type === 'income' : b.type !== 'income'));
+    arr.sort((a, b) => {
+      if (a.bill_date !== b.bill_date) return a.bill_date < b.bill_date ? 1 : -1;
+      return (b.created_at || '').localeCompare(a.created_at || '');
+    });
+    return arr.slice(0, 20);
+  }, [bills, listFlow]);
+  const flowLabel = listFlow === 'income' ? '收入' : '支出';
+  const flowCounts = useMemo(
+    () => ({
+      expense: bills.filter(b => b.type !== 'income').length,
+      income: bills.filter(b => b.type === 'income').length,
+    }),
+    [bills],
+  );
+
   const handleDelete = async (id: string) => {
     if (!window.confirm('删除这笔账单？')) return;
     await localDb.deleteBill(id);
@@ -52,12 +71,19 @@ export function HomePage() {
           </div>
           <div className="flex gap-6 mt-4 text-sm">
             <div>
-              <span className="text-emerald-100">今日 </span>
+              <span className="text-emerald-100">今日支出 </span>
               <span className="font-semibold">¥{fmtMoney(summary.todayTotal)}</span>
             </div>
             <div>
               <span className="text-emerald-100">本月收入 </span>
               <span className="font-semibold">¥{fmtMoney(summary.monthIncome)}</span>
+            </div>
+            <div>
+              <span className="text-emerald-100">结余 </span>
+              <span className="font-semibold">
+                {summary.monthIncome - summary.monthTotal >= 0 ? '+' : '−'}¥
+                {fmtMoney(Math.abs(summary.monthIncome - summary.monthTotal))}
+              </span>
             </div>
             <div>
               <span className="text-emerald-100">预算剩余 </span>
@@ -100,20 +126,41 @@ export function HomePage() {
 
         {/* 最近消费 */}
         <div className="mt-6">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-sm font-semibold text-gray-800">最近账单</h2>
-            <button onClick={() => navigate('/stats')} className="text-xs text-emerald-600">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-sm font-semibold text-gray-800">最近{flowLabel}</h2>
+            <button onClick={() => navigate(`/stats?flow=${listFlow}`)} className="text-xs text-emerald-600">
               查看全部
             </button>
           </div>
+
+          {/* 账单收支筛选 */}
+          <div className="flex bg-gray-100 rounded-full p-0.5 text-xs mb-3 w-fit">
+            <button
+              onClick={() => setListFlow('expense')}
+              className={`px-4 py-1.5 rounded-full transition-colors ${
+                listFlow === 'expense' ? 'bg-white shadow text-orange-500 font-medium' : 'text-gray-500'
+              }`}
+            >
+              支出 {flowCounts.expense}
+            </button>
+            <button
+              onClick={() => setListFlow('income')}
+              className={`px-4 py-1.5 rounded-full transition-colors ${
+                listFlow === 'income' ? 'bg-white shadow text-emerald-600 font-medium' : 'text-gray-500'
+              }`}
+            >
+              收入 {flowCounts.income}
+            </button>
+          </div>
+
           <div className="bg-white rounded-2xl px-4 shadow-sm border border-gray-100 divide-y divide-gray-50">
-            {summary.recentBills.length ? (
-              summary.recentBills.map(bill => (
+            {listBills.length ? (
+              listBills.map(bill => (
                 <BillItem key={bill.id} bill={bill} onEdit={handleEdit} onDelete={handleDelete} />
               ))
             ) : (
               <div className="py-10 text-center text-sm text-gray-300">
-                还没有账单，点右下角 + 记第一笔吧
+                还没有{flowLabel}账单，点右下角 + 记一笔吧
               </div>
             )}
           </div>

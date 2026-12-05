@@ -11,8 +11,8 @@ export function MePage() {
   const [backendUrl, setBackendUrl] = useState('');
   const [backendSaved, setBackendSaved] = useState(false);
 
-  // 账号相关
-  const [user, setUser] = useState(auth.getUsername());
+  // 账号相关：登录显示以"令牌是否存在"为准，不能只看用户名（否则会出现假登录）
+  const [user, setUser] = useState(auth.isLoggedIn() ? auth.getUsername() : '');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
@@ -22,6 +22,21 @@ export function MePage() {
   useEffect(() => {
     localDb.getSettings().then(s => setBudget(s.monthly_budget != null ? String(s.monthly_budget) : '')).catch(() => {});
     setBackendUrl(getApiBase());
+    // 打开「我的」页时校验一次登录态：
+    // 1) 有令牌但云端不认 → 清掉并提示重新登录
+    // 2) 只有用户名没有令牌（历史脏数据）→ 同样切回未登录
+    if (auth.isLoggedIn() || auth.getUsername()) {
+      auth.verify().then(v => {
+        if (!v.ok) {
+          setUser('');
+          setAuthMsg({ ok: false, text: '登录状态已失效，请重新登录一次（账单数据都在手机本地，不会丢）' });
+        } else if (v.username) {
+          setUser(v.username);
+        } else {
+          setUser('');
+        }
+      });
+    }
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 10000);
     fetch(apiUrl('/api/check-login'), { signal: controller.signal })
@@ -41,8 +56,9 @@ export function MePage() {
     setTimeout(() => setSaved(false), 1500);
   };
 
-  const saveBackend = () => {
-    setApiBase(backendUrl);
+  const applyBackend = (url: string) => {
+    setApiBase(url);
+    setBackendUrl(url);
     setBackendSaved(true);
     setTimeout(() => setBackendSaved(false), 1500);
     // 保存后立即重新检测 AI 状态
@@ -54,6 +70,9 @@ export function MePage() {
       .catch(() => setLogin({ isLoggedIn: false, error: '检查超时，大概率地址无效或函数未启动' }))
       .finally(() => clearTimeout(timer));
   };
+
+  const saveBackend = () => applyBackend(backendUrl);
+  const useOfficialBackend = () => applyBackend('https://ai-ledger-end.pages.dev');
 
   // ===== 账号操作 =====
   const doAuth = async (mode: 'register' | 'login') => {
@@ -68,11 +87,18 @@ export function MePage() {
       else await auth.login(username.trim(), password);
       setUser(auth.getUsername());
       setPassword('');
-      // 登录后立即全量同步（本地账单备份上云 + 拉取云端）
-      const r = await syncAll();
-      setAuthMsg({ ok: true, text: mode === 'register' ? `注册成功，已备份 ${r.pushed} 条账单到云端` : '登录成功，数据已同步' });
     } catch (e: any) {
       setAuthMsg({ ok: false, text: e?.message || '操作失败，请稍后重试' });
+      setAuthBusy(false);
+      return;
+    }
+    // 走到这里说明登录/注册已成功；之后的云同步失败不再算登录失败，
+    // 只作为提示展示（避免"刚登录成功却提示请重新登录"的误导）
+    try {
+      const r = await syncAll({ keepSessionOnAuthFail: true });
+      setAuthMsg({ ok: true, text: mode === 'register' ? `注册成功，已备份 ${r.pushed} 条账单到云端` : '登录成功，数据已同步' });
+    } catch (e: any) {
+      setAuthMsg({ ok: false, text: `登录成功，但云同步暂时没成功：${e?.message || '未知原因'}。账单都还在手机本地，稍后点下方「立即同步」再试即可` });
     } finally {
       setAuthBusy(false);
     }
@@ -84,7 +110,11 @@ export function MePage() {
       const r = await syncAll();
       setSyncMsg({ ok: true, text: `同步完成：备份 ${r.pushed} 条，恢复 ${r.pulled} 条，删除 ${r.deleted} 条` });
     } catch (e: any) {
-      setSyncMsg({ ok: false, text: e?.message || '同步失败，请稍后重试' });
+      const msg = e?.message || '同步失败，请稍后重试';
+      // 带上当前实际使用的后端地址，方便一眼看出是不是地址配错
+      setSyncMsg({ ok: false, text: `${msg}（当前后端：${getApiBase() || '网页自带（同源）'}）` });
+      // 界面登录显示永远跟令牌对齐：没令牌就切回未登录，不允许"显示已登录却同步失败"
+      setUser(auth.isLoggedIn() ? auth.getUsername() : '');
     }
   };
 
@@ -112,7 +142,8 @@ export function MePage() {
               <span>已登录：<strong>{user}</strong></span>
             </div>
             <p className="text-xs text-gray-400 leading-relaxed">
-              账单会自动备份到云端。换手机 / 换浏览器时，登录同一账号即可恢复全部数据。
+              <strong>立即同步</strong>＝把这台设备上的账单<strong>备份上云</strong> + 把云端账单<strong>拉回本机</strong>，两边合并去重。
+              账单平时记在本机（离线可用），同步是防止换设备/清浏览器数据时丢失。
             </p>
             <div className="flex gap-2">
               <button
@@ -252,14 +283,18 @@ export function MePage() {
           <Smartphone size={16} className="text-emerald-500" /> AI 后端地址
         </div>
         <p className="text-xs text-gray-400 leading-relaxed mb-3">
-          默认留空 = 使用电脑本地服务。把记账 AI 部署到腾讯云函数后，把云函数地址粘贴到这里，
-          手机端即可在<strong>电脑关机</strong>时继续使用 AI 记账 / AI 助手（账单数据始终存在你手机本地）。
+          这是本应用的<strong>云端后端地址</strong>：AI 识别、AI 助手、<strong>账号登录与云同步</strong>都走它。
+          <br />
+          用云端正式版时请填：
+          <code className="block bg-gray-50 text-[11px] mt-1 px-2 py-1 rounded break-all">https://ai-ledger-end.pages.dev</code>
+          <br />
+          留空 = 走当前网页自带的同源后端（本页不是正式站时通常不可用）。
         </p>
         <div className="flex gap-2">
           <input
             value={backendUrl}
             onChange={e => setBackendUrl(e.target.value)}
-            placeholder="https://xxx.apigw.tencentcs.com/release"
+            placeholder="https://ai-ledger-end.pages.dev"
             className="flex-1 bg-gray-50 rounded-xl px-3 py-2.5 text-sm outline-none"
           />
           <button
@@ -269,7 +304,13 @@ export function MePage() {
             {backendSaved ? '已保存 ✓' : '保存'}
           </button>
         </div>
-        <p className="text-[11px] text-gray-300 mt-2">地址只需填到路径前缀（含 /release 之类），不要带 /api。</p>
+        <p className="text-[11px] text-gray-300 mt-2">只填到域名，不要带 /api 或结尾斜杠。改完地址后需要重新登录一次。</p>
+        <button
+          onClick={useOfficialBackend}
+          className="mt-2 text-[11px] text-emerald-600 active:opacity-70"
+        >
+          ▸ 一键填入正式后端地址（推荐）
+        </button>
       </div>
 
       {/* 手机使用说明 */}
