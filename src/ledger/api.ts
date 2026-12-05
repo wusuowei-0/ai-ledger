@@ -51,8 +51,21 @@ export const api = {
   getSettings: () => jsonFetch<{ monthly_budget: string | null }>('/api/ledger/settings'),
   saveSettings: (monthly_budget: string) =>
     jsonFetch<{ success: boolean }>('/api/ledger/settings', { method: 'POST', body: JSON.stringify({ monthly_budget }) }),
-  aiParse: (payload: { text?: string; image?: string }) =>
+  aiParse: (payload: { text?: string; image?: string; images?: string[] }) =>
     jsonFetch<{ parsed: ParsedBill }>('/api/ledger/ai/parse', { method: 'POST', body: JSON.stringify(payload) }),
+  /** 批量识别：返回多条草稿（旧后端不支持时返回 null，调用方自行降级）；支持一次传多张图片 */
+  aiParseMulti: async (payload: { text?: string; image?: string; images?: string[] }): Promise<{ parsed: ParsedBill[] } | null> => {
+    try {
+      return await jsonFetch<{ parsed: ParsedBill[] }>('/api/ledger/ai/parse-multi', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+    } catch (e: any) {
+      // 404 = 后端还没有批量接口（旧版本 Worker），降级到单条接口
+      if (e?.message?.includes('404')) return null;
+      throw e;
+    }
+  },
 };
 
 /** AI 聊天（SSE 流式），onText 逐段回调 */
