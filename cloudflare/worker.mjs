@@ -45,22 +45,72 @@ function extractJson(text) {
   }
 }
 
+// 从 AI 输出中提取 JSON 数组（兼容：纯数组 / 代码围栏包裹的数组 / 单对象 / 对象里嵌 items 数组）
+function extractJsonList(text) {
+  const fenced = text.match(/```(?:json)?\s*([\s\S]*?)```/);
+  const candidate = fenced ? fenced[1] : text;
+  const arrMatch = candidate.match(/\[[\s\S]*\]/);
+  if (arrMatch) {
+    try {
+      const arr = JSON.parse(arrMatch[0]);
+      if (Array.isArray(arr)) return arr.filter((x) => x && typeof x === 'object');
+    } catch {
+      /* 落到下面的单对象兜底 */
+    }
+  }
+  const single = extractJson(candidate);
+  if (single) {
+    const inner = single.items || single.bills || single.transactions;
+    if (Array.isArray(inner)) return inner.filter((x) => x && typeof x === 'object');
+    return [single];
+  }
+  return [];
+}
+
+// 把 AI 原始输出归一化成 ParsedBill 结构（校验类别、日期、金额）
+function normalizeParsed(item) {
+  const isIncome = item.type === 'income';
+  return {
+    type: isIncome ? 'income' : 'expense',
+    amount: Number(item.amount),
+    category: isIncome
+      ? INCOME_CATEGORIES.includes(item.category)
+        ? item.category
+        : '其他收入'
+      : EXPENSE_CATEGORIES.includes(item.category)
+        ? item.category
+        : '其他',
+    merchant: item.merchant || null,
+    note: item.note || null,
+    bill_date: /^\d{4}-\d{2}-\d{2}$/.test(item.bill_date || '') ? item.bill_date : today(),
+    confidence: item.confidence || 'high',
+  };
+}
+
 function supportsVision(model) {
   return /vision|vl|gpt-4o|qwen-vl|multimodal|seed/i.test(model || '');
 }
 
+// 统一收集请求里的图片：优先取 images 数组，兼容旧的单张 image 字段
+// 最多 6 张（再多会拖慢识别并可能超出模型上下文）
+const MAX_IMAGES = 6;
+function collectImages(body) {
+  const raw = Array.isArray(body?.images) ? body.images : body?.image ? [body.image] : [];
+  return raw.filter((u) => typeof u === 'string' && u.startsWith('data:image')).slice(0, MAX_IMAGES);
+}
+
 // 一次性补全（记账识别）
+// opts.images 支持多张图片（一次上传多张截图，AI 综合识别）
 async function arkComplete(c, system, user, opts) {
   const messages = [{ role: 'system', content: system }];
-  if (opts.image && supportsVision(c.ARK_MODEL)) {
-    messages.push({
-      role: 'user',
-      content: [
-        { type: 'image_url', image_url: { url: opts.image } },
-        { type: 'text', text: user || '请从图片中提取记账信息' },
-      ],
-    });
-  } else if (opts.image) {
+  const images = (opts.images || (opts.image ? [opts.image] : [])).filter(Boolean);
+  if (images.length && supportsVision(c.ARK_MODEL)) {
+    const parts = images.map((url) => ({ type: 'image_url', image_url: { url } }));
+    const hint =
+      images.length > 1 ? `（共 ${images.length} 张图片，请综合全部图片提取）` : '';
+    parts.push({ type: 'text', text: `${user || '请从图片中提取记账信息'}${hint}` });
+    messages.push({ role: 'user', content: parts });
+  } else if (images.length) {
     throw new Error(
       `当前模型（${c.ARK_MODEL}）不支持图片识别。请在环境变量把 ARK_MODEL 换成支持视觉的模型（如 doubao-seed-...-vision）。`,
     );
@@ -238,7 +288,11 @@ async function handleLogin(env, body) {
     return json(401, { error: '用户名或密码错误' });
   }
   const token = randomToken();
-  await env.DB.prepare(`INSERT INTO sessions (token, user_id, created_at) VALUES (?,?,?)`).bind(token, user.id, new Date().toISOString());
+  // 注意：D1 的 prepare().bind() 本身不会执行 SQL，必须显式调用 .run()。
+  // 漏掉 .run() 会导致"幽灵令牌"：登录返回 200 但会话没入库，之后所有请求都 401。
+  await env.DB.prepare(`INSERT INTO sessions (token, user_id, created_at) VALUES (?,?,?)`)
+    .bind(token, user.id, new Date().toISOString())
+    .run();
   return json(200, { token, username: name });
 }
 
@@ -246,7 +300,7 @@ async function handleLogout(env, request) {
   const token = (request.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '').trim();
   if (token) {
     await ensureTables(env.DB);
-    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token);
+    await env.DB.prepare(`DELETE FROM sessions WHERE token = ?`).bind(token).run();
   }
   return json(200, { success: true });
 }
@@ -306,8 +360,9 @@ async function handleSyncDelete(env, user, body) {
 }
 
 async function handleParse(c, body) {
-  const { text, image } = body || {};
-  if (!text && !image) return json(400, { error: '请提供文字描述或图片' });
+  const { text } = body || {};
+  const images = collectImages(body);
+  if (!text && !images.length) return json(400, { error: '请提供文字描述或图片' });
 
   const systemPrompt = [
     '你是一个记账信息提取助手。你的唯一任务是从用户提供的消费描述或图片（支付截图、发票、账单短信）中提取记账信息。',
@@ -322,35 +377,60 @@ async function handleParse(c, body) {
   ].join('\n');
 
   try {
-    const userPrompt = image
+    const userPrompt = images.length
       ? text
         ? `用户补充说明：${text}`
         : '请从这张图片中提取记账信息'
       : `请从这句话中提取记账信息：${text}`;
 
-    const output = await arkComplete(c, systemPrompt, userPrompt, { json: true, image: image || undefined });
+    const output = await arkComplete(c, systemPrompt, userPrompt, { json: true, images });
     const parsed = extractJson(output);
     if (!parsed || parsed.error || !parsed.amount) {
       return json(422, { error: parsed?.error || 'AI 未能识别出有效的记账信息，请补充描述' });
     }
-    return json(200, {
-      parsed: {
-        type: parsed.type === 'income' ? 'income' : 'expense',
-        amount: Number(parsed.amount),
-        category:
-          parsed.type === 'income'
-            ? INCOME_CATEGORIES.includes(parsed.category)
-              ? parsed.category
-              : '其他收入'
-            : EXPENSE_CATEGORIES.includes(parsed.category)
-              ? parsed.category
-              : '其他',
-        merchant: parsed.merchant || null,
-        note: parsed.note || null,
-        bill_date: /^\d{4}-\d{2}-\d{2}$/.test(parsed.bill_date || '') ? parsed.bill_date : today(),
-        confidence: parsed.confidence || 'high',
-      },
-    });
+    return json(200, { parsed: normalizeParsed(parsed) });
+  } catch (e) {
+    return json(500, { error: e?.message || 'AI 识别失败，请检查 API Key 或网络' });
+  }
+}
+
+// 批量识别：一张账单截图（如月账单列表）→ 多条草稿
+async function handleParseMulti(c, body) {
+  const { text } = body || {};
+  const images = collectImages(body);
+  if (!text && !images.length) return json(400, { error: '请提供文字描述或图片' });
+
+  const systemPrompt = [
+    '你是一个记账信息提取助手。你的任务是从用户提供的消费描述或图片（支付截图、账单列表、发票、银行短信）中提取【所有】可以记账的交易。',
+    '如果图片是一份账单列表（如微信/支付宝的月账单），必须把列表中每一笔交易都提取为一条记录，不要遗漏。',
+    '如果用户提供了多张图片，请把每张图片里的交易都提取出来，放在同一个数组里（不要因为图片多就只提取第一张）。',
+    '只提取具体的单笔交易，不要输出合计、小结、统计类的行。',
+    `支出类别：${EXPENSE_CATEGORIES.join('、')}。`,
+    `收入类别：${INCOME_CATEGORIES.join('、')}。`,
+    '收款、转账、退款、工资、奖金、红包、理财收益等进账，type 设为 "income"，否则为 "expense"。',
+    `今天日期是 ${today()}。每笔交易用图片中各自的日期；没有日期的用今天。`,
+    '注意：如果描述中包含 AA/平摊，金额应为用户自己承担的部分（如"168三人AA"则金额为56）。',
+    '你必须只输出一个 JSON 数组，不要输出任何其他内容，每个元素格式如下：',
+    '{"amount": 数字, "category": "类别", "merchant": "商家名或null", "note": "简短备注", "bill_date": "YYYY-MM-DD", "type": "expense或income", "confidence": "high或low"}',
+    '如果完全无法识别出任何交易，输出 []。',
+  ].join('\n');
+
+  try {
+    const userPrompt = images.length
+      ? text
+        ? `用户补充说明：${text}`
+        : '请提取这些图片中所有可以记账的交易'
+      : `请提取这句话中所有可以记账的交易：${text}`;
+
+    const output = await arkComplete(c, systemPrompt, userPrompt, { json: true, images });
+    const list = extractJsonList(output);
+    const parsed = list
+      .filter((item) => item && !item.error && Number(item.amount) > 0)
+      .map(normalizeParsed);
+    if (!parsed.length) {
+      return json(422, { error: 'AI 未能从这些图片/这段话里识别出有效交易，请换更清晰的截图或补充描述' });
+    }
+    return json(200, { parsed });
   } catch (e) {
     return json(500, { error: e?.message || 'AI 识别失败，请检查 API Key 或网络' });
   }
@@ -442,6 +522,12 @@ export default {
     }
 
     if (path.includes('/api/check-login') && method === 'GET') return handleCheckLogin(c);
+
+    // 注意：parse-multi 必须放在 parse 之前（includes 前缀匹配）
+    if (path.includes('/api/ledger/ai/parse-multi') && method === 'POST') {
+      const body = await request.json().catch(() => ({}));
+      return await handleParseMulti(c, body);
+    }
 
     if (path.includes('/api/ledger/ai/parse') && method === 'POST') {
       const body = await request.json().catch(() => ({}));
